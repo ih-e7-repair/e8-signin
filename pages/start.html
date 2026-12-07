@@ -6,7 +6,7 @@
 // it never sees a token. It obeys only the NEWEST start link of this install, and only if that link is unexpired, unused, and made for the
 // registered installer (client id, exact redirect, PKCE S256, its own grant's scopes). Anything else on the public relay is ignored.
 const RELAY = 'https://ntfy.sh';
-const PINS = { clientId: 'b8525ca3-86ff-43a0-bcf9-8c34b281c429', redirect: 'https://ih-e7-repair.github.io/e8-signin/pages/callback.html', scopes: { WRITE: 'data.records:read data.records:write schema.bases:read', CONSENT_READ: 'data.records:read schema.bases:read' } };
+const PINS = { clientId: 'b8525ca3-86ff-43a0-bcf9-8c34b281c429', redirect: 'https://ih-e7-repair.github.io/e8-signin/pages/callback.html', scopes: { WRITE: 'data.recordComments:read data.records:read data.records:write schema.bases:read' } };   // (job-4 finding) one grant; it also reads the comma on the statement row
 /*PICK-BEGIN*/
 function pickLink(msgs, statusMsgs, t, nowMs, pins, openedSeqs) {
   const mine = msgs.filter(m => m && m.installId === t && Number.isInteger(m.seq) && m.seq > 0);
@@ -23,7 +23,7 @@ function pickLink(msgs, statusMsgs, t, nowMs, pins, openedSeqs) {
   if (closed.has(link.seq)) return { kind: 'USED', seq: link.seq };   // second click on a link already used (or run out): never reopened
   if (!(nowMs < Number(link.expiresMs))) return { kind: 'EXPIRED', seq: link.seq };
   if (openedSeqs.indexOf(link.seq) >= 0) return { kind: 'USED', seq: link.seq };   // this browser already opened it once
-  return { kind: 'OPEN', seq: link.seq, grant: link.grant, step: /^(RUN1_WRITE|RUN2_READ|RUN2_WRITE)$/.test(link.step) ? link.step : '', url: link.authorizeUrl, retry: typeof link.retryReason === 'string' ? link.retryReason.slice(0, 40) : '' };
+  return { kind: 'OPEN', seq: link.seq, grant: link.grant, step: /^(RUN1_WRITE|RUN2_WRITE)$/.test(link.step) ? link.step : '', url: link.authorizeUrl, retry: typeof link.retryReason === 'string' ? link.retryReason.slice(0, 40) : '' };
 }
 /*PICK-END*/
 // (live finding 7 Dec 2026) Airtable's grant screen, read by OX that day, has no "Add a base" button. It says "Choose what iH Estate Installer can
@@ -33,11 +33,11 @@ function pickLink(msgs, statusMsgs, t, nowMs, pins, openedSeqs) {
 const PICK_BASES = (names) => 'If a "Cookie Preferences" box covers the page, click "Reject All, Except Strictly Necessary". Under "Choose what iH Estate Installer can access", click "Custom access" (Airtable picks "Everything you have access to" for you: that one is wrong). '
   + names.map(n => 'In the box "Search for a base or workspace", type ' + n + ' and click "' + n + '". ').join('')
   + 'Never click "All current and future bases in this workspace". Under "Bases" you must see exactly ' + (names.length === 1 ? 'that one base' : 'those ' + names.length + ' bases') + '; remove anything else with its x. Then click "Grant access".';
+const STMT = 'the install statement (base Estate Approvals, table Releases, the row named "E8 INSTALL STATEMENT")';
 const SAY = {
   RUN1_WRITE: 'Sign in to Airtable as contact@. ' + PICK_BASES(['Estate Control', 'Estate Approvals']),
-  RUN2_READ: 'Only after your comma on the install statement: sign in to Airtable as contact@. ' + PICK_BASES(['Estate Consent']) + ' A second grant follows.',
-  RUN2_WRITE: 'Second grant. ' + PICK_BASES(['Estate Control', 'Estate Approvals']),
-  RETRY: 'Last time more bases were chosen than allowed, so nothing happened. Please choose exactly the bases named here. ' };
+  RUN2_WRITE: 'Only after your comma on ' + STMT + ': sign in to Airtable as contact@. ' + PICK_BASES(['Estate Control', 'Estate Approvals']),
+  RETRY: { 'WRONG BASES': 'Last time more bases were chosen than allowed, so nothing happened. Please choose exactly the bases named here. ', 'WRONG ACCOUNT': 'Last time the sign-in was not contact@, so nothing happened. ', 'NO COMMA YET': 'Your comma on ' + STMT + ' was not there yet, so nothing happened. First comment only a comma on that row, then do this again. ' } };
 const t = new URLSearchParams(location.search).get('t') || '';
 const s = document.getElementById('s'), d = document.getElementById('d');
 const opened = () => { try { return JSON.parse(sessionStorage.getItem('e8opened:' + t) || '[]'); } catch (e) { return []; } };
@@ -48,7 +48,7 @@ else (async function poll(n) {
   let p = null;
   try { const [a, b] = await Promise.all([read('e8s-' + await topicOf('start', t)), read('e8t-' + await topicOf('status', t))]); p = pickLink(a, b, t, Date.now(), PINS, opened()); } catch (e) { p = null; }
   if (p && p.kind === 'OPEN') { const o = opened(); o.push(p.seq); try { sessionStorage.setItem('e8opened:' + t, JSON.stringify(o)); sessionStorage.setItem('e8t', t); } catch (e) {}
-    s.textContent = (p.retry ? SAY.RETRY : '') + (SAY[p.step] || (p.grant === 'WRITE' ? SAY.RUN1_WRITE : SAY.RUN2_READ)); d.textContent = 'Opening Airtable in 30 seconds…'; setTimeout(() => location.replace(p.url), 30000); return; }
+    s.textContent = (p.retry ? (SAY.RETRY[p.retry] || SAY.RETRY['WRONG BASES']) : '') + (SAY[p.step] || SAY.RUN1_WRITE); d.textContent = 'Opening Airtable in 30 seconds…'; setTimeout(() => location.replace(p.url), 30000); return; }
   if (p && p.kind === 'FINISHED') { s.textContent = p.phase === 'STOPPED' ? 'The install stopped. Nothing more is needed from you here; OX has the details.' : 'The install is finished. Nothing more is needed from you here.'; d.textContent = p.why || ''; return; }
   s.textContent = p && p.kind === 'USED' ? 'That sign-in is done. If the installer needs you again, this page shows it here.' : p && p.kind === 'EXPIRED' ? 'That sign-in link ran out. Nothing has happened; nothing is needed from you now.' : 'The installer is not ready for you yet. Nothing has happened.';
   d.textContent = 'This page keeps checking on its own.';
