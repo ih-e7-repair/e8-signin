@@ -23,14 +23,21 @@ function pickLink(msgs, statusMsgs, t, nowMs, pins, openedSeqs) {
   if (closed.has(link.seq)) return { kind: 'USED', seq: link.seq };   // second click on a link already used (or run out): never reopened
   if (!(nowMs < Number(link.expiresMs))) return { kind: 'EXPIRED', seq: link.seq };
   if (openedSeqs.indexOf(link.seq) >= 0) return { kind: 'USED', seq: link.seq };   // this browser already opened it once
-  return { kind: 'OPEN', seq: link.seq, grant: link.grant, url: link.authorizeUrl, retry: typeof link.retryReason === 'string' ? link.retryReason.slice(0, 40) : '' };
+  return { kind: 'OPEN', seq: link.seq, grant: link.grant, step: /^(RUN1_WRITE|RUN2_READ|RUN2_WRITE)$/.test(link.step) ? link.step : '', url: link.authorizeUrl, retry: typeof link.retryReason === 'string' ? link.retryReason.slice(0, 40) : '' };
 }
 /*PICK-END*/
-const SAY = {   // Airtable's own words on its grant screen: "Add a base", then "Grant access" (some screens say "Authorize")
-  WRITE1: 'Sign in to Airtable as contact@. Click "Add a base" and choose Estate Control. Click "Add a base" again and choose Estate Approvals. If anything else is listed (another base, a workspace, or "all"), remove it. Then click "Grant access".',
-  CONSENT_READ: 'Only after your comma on the install statement: sign in as contact@. Click "Add a base" and choose ONLY Estate Consent; remove anything else listed. Then click "Grant access". A second grant follows.',
-  WRITE2: 'Second grant: click "Add a base" and choose Estate Control, then "Add a base" again and choose Estate Approvals; remove anything else listed. Then click "Grant access".',
-  RETRY: 'Last time more bases were chosen than allowed, so nothing happened. Please choose exactly the bases named here; remove everything else listed. ' };
+// (live finding 7 Dec 2026) Airtable's grant screen, read by OX that day, has no "Add a base" button. It says "Choose what iH Estate Installer can
+// access:" and PRE-SELECTS "Everything you have access to" (all 33 bases); a "Cookie Preferences" box can cover the rest of the screen.
+// "Custom access" opens a "Search for a base or workspace" box; each base picked is listed under "Bases" with an x; its list also offers
+// "All current and future bases in this workspace", which must never be picked. Then "Grant access".
+const PICK_BASES = (names) => 'If a "Cookie Preferences" box covers the page, click "Reject All, Except Strictly Necessary". Under "Choose what iH Estate Installer can access", click "Custom access" (Airtable picks "Everything you have access to" for you: that one is wrong). '
+  + names.map(n => 'In the box "Search for a base or workspace", type ' + n + ' and click "' + n + '". ').join('')
+  + 'Never click "All current and future bases in this workspace". Under "Bases" you must see exactly ' + (names.length === 1 ? 'that one base' : 'those ' + names.length + ' bases') + '; remove anything else with its x. Then click "Grant access".';
+const SAY = {
+  RUN1_WRITE: 'Sign in to Airtable as contact@. ' + PICK_BASES(['Estate Control', 'Estate Approvals']),
+  RUN2_READ: 'Only after your comma on the install statement: sign in to Airtable as contact@. ' + PICK_BASES(['Estate Consent']) + ' A second grant follows.',
+  RUN2_WRITE: 'Second grant. ' + PICK_BASES(['Estate Control', 'Estate Approvals']),
+  RETRY: 'Last time more bases were chosen than allowed, so nothing happened. Please choose exactly the bases named here. ' };
 const t = new URLSearchParams(location.search).get('t') || '';
 const s = document.getElementById('s'), d = document.getElementById('d');
 const opened = () => { try { return JSON.parse(sessionStorage.getItem('e8opened:' + t) || '[]'); } catch (e) { return []; } };
@@ -41,7 +48,7 @@ else (async function poll(n) {
   let p = null;
   try { const [a, b] = await Promise.all([read('e8s-' + await topicOf('start', t)), read('e8t-' + await topicOf('status', t))]); p = pickLink(a, b, t, Date.now(), PINS, opened()); } catch (e) { p = null; }
   if (p && p.kind === 'OPEN') { const o = opened(); o.push(p.seq); try { sessionStorage.setItem('e8opened:' + t, JSON.stringify(o)); sessionStorage.setItem('e8t', t); } catch (e) {}
-    s.textContent = (p.retry ? SAY.RETRY : '') + (p.grant === 'WRITE' ? (p.seq === 1 ? SAY.WRITE1 : SAY.WRITE2) : SAY.CONSENT_READ); d.textContent = 'Opening Airtable in 12 seconds…'; setTimeout(() => location.replace(p.url), 12000); return; }
+    s.textContent = (p.retry ? SAY.RETRY : '') + (SAY[p.step] || (p.grant === 'WRITE' ? SAY.RUN1_WRITE : SAY.RUN2_READ)); d.textContent = 'Opening Airtable in 30 seconds…'; setTimeout(() => location.replace(p.url), 30000); return; }
   if (p && p.kind === 'FINISHED') { s.textContent = p.phase === 'STOPPED' ? 'The install stopped. Nothing more is needed from you here; OX has the details.' : 'The install is finished. Nothing more is needed from you here.'; d.textContent = p.why || ''; return; }
   s.textContent = p && p.kind === 'USED' ? 'That sign-in is done. If the installer needs you again, this page shows it here.' : p && p.kind === 'EXPIRED' ? 'That sign-in link ran out. Nothing has happened; nothing is needed from you now.' : 'The installer is not ready for you yet. Nothing has happened.';
   d.textContent = 'This page keeps checking on its own.';
