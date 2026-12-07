@@ -1,0 +1,49 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Estate install: sign in</title><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="font-family:system-ui;max-width:34rem;margin:3rem auto;padding:0 1rem;line-height:1.45">
+<h1>Estate install</h1><p id="s">Looking for the installer's next sign-in…</p><p id="d" style="color:#555"></p>
+<script>
+// Fixed page (pinned by sha256; checked by the E8 Setup Machine after GitHub deploys it). It only forwards you to Airtable's own sign-in page;
+// it never sees a token. It obeys only the NEWEST start link of this install, and only if that link is unexpired, unused, and made for the
+// registered installer (client id, exact redirect, PKCE S256, its own grant's scopes). Anything else on the public relay is ignored.
+const RELAY = 'https://ntfy.sh';
+const PINS = { clientId: 'b8525ca3-86ff-43a0-bcf9-8c34b281c429', redirect: 'https://ih-e7-repair.github.io/e8-signin/pages/callback.html', scopes: { WRITE: 'data.records:read data.records:write schema.bases:read', CONSENT_READ: 'data.records:read schema.bases:read' } };
+/*PICK-BEGIN*/
+function pickLink(msgs, statusMsgs, t, nowMs, pins, openedSeqs) {
+  const mine = msgs.filter(m => m && m.installId === t && Number.isInteger(m.seq) && m.seq > 0);
+  const st = statusMsgs.filter(m => m && m.installId === t && typeof m.phase === 'string').pop();
+  if (st && /^(INSTALLED|ALREADY LIVE|STOPPED)$/.test(st.phase)) return { kind: 'FINISHED', phase: st.phase, why: String(st.why || '').slice(0, 200) };
+  const ok = (m) => { try { const u = new URL(m.authorizeUrl), q = u.searchParams;
+    return u.origin === 'https://airtable.com' && u.pathname === '/oauth2/v1/authorize' && q.get('client_id') === pins.clientId && q.get('redirect_uri') === pins.redirect
+      && q.get('response_type') === 'code' && q.get('code_challenge_method') === 'S256' && /^[A-Za-z0-9_-]{43}$/.test(q.get('code_challenge') || '') && /^[A-Za-z0-9_-]{43,}$/.test(q.get('state') || '')
+      && pins.scopes[m.grant] !== undefined && q.get('scope') === pins.scopes[m.grant] && Number(m.expiresMs) > 0; } catch (e) { return false; } };
+  const links = mine.filter(m => m.authorizeUrl && ok(m)), closed = new Set(mine.filter(m => m.closed).map(m => m.seq));
+  if (!links.length) return { kind: 'NOT READY', forged: mine.filter(m => m.authorizeUrl).length };
+  const top = Math.max.apply(null, links.map(m => m.seq));   // forged or malformed messages are ignored entirely, whatever number they carry
+  const link = links.filter(m => m.seq === top).pop();
+  if (closed.has(link.seq)) return { kind: 'USED', seq: link.seq };   // second click on a link already used (or run out): never reopened
+  if (!(nowMs < Number(link.expiresMs))) return { kind: 'EXPIRED', seq: link.seq };
+  if (openedSeqs.indexOf(link.seq) >= 0) return { kind: 'USED', seq: link.seq };   // this browser already opened it once
+  return { kind: 'OPEN', seq: link.seq, grant: link.grant, url: link.authorizeUrl };
+}
+/*PICK-END*/
+const SAY = {
+  WRITE1: 'Sign in to Airtable as contact@. On the Allow screen choose ONLY Estate Control and Estate Approvals, then press Allow.',
+  CONSENT_READ: 'Only after your comma on the install statement: sign in as contact@, choose ONLY Estate Consent, press Allow. A second Allow follows.',
+  WRITE2: 'Second Allow: choose ONLY Estate Control and Estate Approvals, then press Allow.' };
+const t = new URLSearchParams(location.search).get('t') || '';
+const s = document.getElementById('s'), d = document.getElementById('d');
+const opened = () => { try { return JSON.parse(sessionStorage.getItem('e8opened:' + t) || '[]'); } catch (e) { return []; } };
+const read = async (topic) => { const r = await fetch(RELAY + '/' + topic + '/json?poll=1&since=all'); return (await r.text()).split('\n').filter(Boolean).map(l => { try { return JSON.parse(JSON.parse(l).message); } catch (e) { return null; } }).filter(Boolean); };
+const topicOf = async (kind, id) => { const dg = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(kind + ' topic v1|' + id)); return Array.from(new Uint8Array(dg)).map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 32); };
+if (!/^e8-install-[a-z0-9]{16,}$/.test(t)) s.textContent = 'This link is not complete. Nothing has happened.';
+else (async function poll(n) {
+  let p = null;
+  try { const [a, b] = await Promise.all([read('e8s-' + await topicOf('start', t)), read('e8t-' + await topicOf('status', t))]); p = pickLink(a, b, t, Date.now(), PINS, opened()); } catch (e) { p = null; }
+  if (p && p.kind === 'OPEN') { const o = opened(); o.push(p.seq); try { sessionStorage.setItem('e8opened:' + t, JSON.stringify(o)); sessionStorage.setItem('e8t', t); } catch (e) {}
+    s.textContent = p.grant === 'WRITE' ? (p.seq === 1 ? SAY.WRITE1 : SAY.WRITE2) : SAY.CONSENT_READ; d.textContent = 'Opening Airtable in 4 seconds…'; setTimeout(() => location.replace(p.url), 4000); return; }
+  if (p && p.kind === 'FINISHED') { s.textContent = p.phase === 'STOPPED' ? 'The install stopped. Nothing more is needed from you here; OX has the details.' : 'The install is finished. Nothing more is needed from you here.'; d.textContent = p.why || ''; return; }
+  s.textContent = p && p.kind === 'USED' ? 'That sign-in is done. If the installer needs you again, this page shows it here.' : p && p.kind === 'EXPIRED' ? 'That sign-in link ran out. Nothing has happened; nothing is needed from you now.' : 'The installer is not ready for you yet. Nothing has happened.';
+  d.textContent = 'This page keeps checking on its own.';
+  if (n < 720) setTimeout(() => poll(n + 1), 10000);   // up to 2 hours per open page
+})(0);
+</script></body></html>
