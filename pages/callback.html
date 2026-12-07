@@ -1,0 +1,21 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Estate install: thank you</title><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="font-family:system-ui;max-width:34rem;margin:3rem auto;padding:0 1rem;line-height:1.45">
+<h1 id="h">Thank you</h1><p id="s">Handing your Allow to the installer…</p>
+<script>
+// Fixed page. Airtable sends you here after Allow with a one-time code. The code is useless without a secret value that never leaves the
+// installer (PKCE), so passing it on through the relay is safe. This page sees no token. Afterwards it takes you back to the start page,
+// which shows the next sign-in if the installer needs one.
+const RELAY = 'https://ntfy.sh';
+const EXPECTED = 'https://ih-e7-repair.github.io/e8-signin/pages/callback.html';   // exact redirect check: this page refuses to run anywhere else
+const q = new URLSearchParams(location.search), state = q.get('state') || '';
+const s = document.getElementById('s');
+history.replaceState(null, '', location.pathname);   // the code leaves the address bar at once
+const hex = (b) => Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+let back = ''; try { back = sessionStorage.getItem('e8t') || ''; } catch (e) {}
+const goBack = () => { if (/^e8-install-[a-z0-9]{16,}$/.test(back)) setTimeout(() => location.replace('start.html?t=' + back), 3000); };
+if (location.origin + location.pathname !== EXPECTED) s.textContent = 'This page is not at its registered address. Nothing has happened.';
+else if (!/^[A-Za-z0-9_-]{40,}$/.test(state)) s.textContent = 'This page was opened without a sign-in. Nothing has happened.';
+else crypto.subtle.digest('SHA-256', new TextEncoder().encode('relay topic v1|' + state)).then(d => fetch(RELAY + '/e8r-' + hex(d).slice(0, 32), { method: 'POST', body: JSON.stringify({ code: q.get('code') || undefined, error: q.get('error') || undefined, state }) }))
+  .then(r => { s.textContent = r.ok ? 'Done. Taking you back to the start page in 3 seconds…' : 'The installer could not be reached. Nothing was installed.'; if (r.ok) goBack(); })
+  .catch(() => { s.textContent = 'The installer could not be reached. Nothing was installed.'; });
+</script></body></html>
